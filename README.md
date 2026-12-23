@@ -102,9 +102,6 @@ paragraph  >  table  >  image  >  si_table  >  si_paragraph  >  si_image
 └──────── the article ────────┘  └── the supplementary information ──┘
 ```
 
-<p align="center">
-  <img src="docs/images/fill-rule.svg" alt="Each source is tried in turn and writes a value only where no higher source already covers that formulation" width="880">
-</p>
 
 <!--
   A screenshot of the review app belongs here, and it is the most useful image in this README.
