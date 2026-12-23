@@ -32,23 +32,21 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", "node_modules", ".pytest_cache", ".ipynb_checkpoints"}
 
-# where it goes -> what to look for ("name/" means a whole package folder)
-PARTS = {
-    "src/merge": [
-        "merge_sources.py", "merge_folder.py", "formulation_dataset.py", "dataset_schema.py",
-        "dataset_excel.py", "normalize_values.py", "paper_fields.py", "nanoparticle_table__.py",
-        "calculate_tumour_reduction.py", "reorganize_pipeline/",
-    ],
-    "src/supplementary": [
-        "get_supplementary.py", "match_supplementary.py", "sm_to_pdf.py", "make_lista_ficheiros.py",
-    ],
-    "src/legend": [
-        "legend_mapper.py", "check_legend_maps.py", "make_legend_synthetic.py", "test_legend_mapper.py",
-    ],
+# Where each part goes, and the file that identifies its folder. EVERY .py file next to that
+# anchor is taken, plus every package folder (one holding __init__.py). A hand-written list of
+# names is the wrong tool here: it silently misses a module added later, and the merge then dies
+# with ModuleNotFoundError on the first paper.
+GROUPS = {
+    "src/merge": {"anchor": "merge_sources.py",
+                  "expect": ["merge_folder.py", "formulation_dataset.py", "dataset_schema.py",
+                             "normalize_values.py", "calculate_tumour_reduction.py"]},
+    "src/supplementary": {"anchor": "match_supplementary.py",
+                          "expect": ["get_supplementary.py", "sm_to_pdf.py"]},
+    "src/legend": {"anchor": "legend_mapper.py", "expect": ["check_legend_maps.py"]},
+    # these three must come from ONE folder: mixing versions breaks in ways that are hard to see
+    "src/review_app": {"anchor": "review_merged.py",
+                       "together": ["review_app.py", "review_merged.py", "review_extras.py"]},
 }
-# these three must come from ONE folder: mixing versions breaks in ways that are hard to see
-TOGETHER = {"src/review_app": ["review_app.py", "review_merged.py", "review_extras.py"]}
-
 
 def find(root: Path, name: str):
     want_dir = name.endswith("/")
@@ -128,41 +126,56 @@ def main(argv=None):
 
     print(f"Your code:       {src}")
     print(f"This repository: {HERE}")
+    mv, ap, fo, a_pick = a.move, a.apply, a.force, a.pick_app
     print(f"Mode:            {'MOVE' if a.move else 'copy'}"
           + ("" if a.apply else "   (dry run: nothing is changed)"))
 
-    missing = []
-    for dest_rel, names in PARTS.items():
+    missing, extras = [], []
+    for dest_rel, spec in GROUPS.items():
         print(f"\n{dest_rel}/")
-        for name in names:
-            hits = find(src, name)
-            if not hits:
-                print(f"   !! not found  {name}")
-                missing.append(name)
+        if spec.get("together"):
+            folder, _files, others = choose_folder(src, spec["together"], a_pick)
+            if folder is None:
+                print("   !! none of " + ", ".join(spec["together"]) + " found")
+                missing += spec["together"]
                 continue
-            what = place(hits[0], HERE / dest_rel / name.rstrip("/"), a.move, a.apply, a.force)
-            print(f"   {what:<13} {name}" + (f"   <- {hits[0]}" if what in ("copy", "move") else ""))
-
-    for dest_rel, names in TOGETHER.items():
-        print(f"\n{dest_rel}/")
-        folder, files, others = choose_folder(src, names, a.pick_app)
-        if folder is None:
-            print("   !! none of " + ", ".join(names) + " found")
-            missing += names
-        else:
-            print(f"   all of them from {folder}")
             for other in others:
-                when = time.strftime("%Y-%m-%d", time.localtime(max(
-                    p.stat().st_mtime for p in other.iterdir() if p.name in names)))
-                print(f"   (not used: {other}  {when} — --pick-app to choose it)")
-            for name in names:
-                p = files.get(name)
-                if p is None:
-                    print(f"   !! not found  {name} in that folder")
-                    missing.append(name)
-                    continue
-                what = place(p, HERE / dest_rel / name, a.move, a.apply, a.force)
-                print(f"   {what:<13} {name}")
+                print(f"   (not used: {other} — --pick-app to choose it)")
+        else:
+            hits = find(src, spec["anchor"])
+            if not hits:
+                print(f"   !! {spec['anchor']} not found: this part was skipped")
+                missing.append(spec["anchor"])
+                continue
+            folder = hits[0].parent
+
+        print(f"   from {folder}")
+        taken = []
+        for item in sorted(folder.iterdir()):
+            if item.name.startswith(".") or item.name in SKIP_DIRS:
+                continue
+            is_pkg = item.is_dir() and (item / "__init__.py").exists()
+            if not (is_pkg or (item.is_file() and item.suffix == ".py")):
+                continue
+            if spec.get("together") and item.name not in spec["together"]:
+                continue
+            what = place(item, HERE / dest_rel / item.name, mv, ap, fo)
+            taken.append(item.name)
+            print(f"   {what:<13} {item.name}" + ("/" if is_pkg else ""))
+        for name in spec.get("expect", []):
+            if name not in taken:
+                print(f"   !! expected but not in that folder: {name}")
+                missing.append(name)
+        known = set(spec.get("expect", []) + [spec["anchor"]] + spec.get("together", []))
+        unexpected = [t for t in taken if t not in known]
+        if unexpected:
+            extras.append((dest_rel, unexpected))
+
+    if extras:
+        print("\nAlso taken — everything beside the anchor is copied so nothing is missed. "
+              "Delete what you do not want:")
+        for dest_rel, names in extras:
+            print(f"   {dest_rel}/  " + ", ".join(names))
 
     if missing:
         print(f"\n{len(missing)} file(s) were not found under {src}:")

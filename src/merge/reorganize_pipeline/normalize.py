@@ -5,6 +5,14 @@ uncertainty notation, inequality notation, etc.) into a single float.
 
 import re
 
+RANGE_RX = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*(?:-|–|—|to)\s*(\d+(?:[.,]\d+)?)\s*(?:nm)?\s*$", re.I)
+
+def parse_range(value):
+    """'98-110', '98 – 110 nm', '98 to 110' -> (98.0, 110.0); anything else -> None."""
+    if not isinstance(value, str):
+        return None
+    m = RANGE_RX.match(value)
+    return (float(m.group(1).replace(",", ".")), float(m.group(2).replace(",", "."))) if m else None
 
 def normalize_numeric_value(value):
     """

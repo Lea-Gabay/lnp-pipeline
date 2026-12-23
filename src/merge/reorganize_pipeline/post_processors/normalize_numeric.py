@@ -1,6 +1,6 @@
 from ..registry import post_processor
 from ..config import NUMERIC_FIELDS
-from ..normalize import normalize_numeric_value
+from ..normalize import normalize_numeric_value, parse_range
 
 
 @post_processor
@@ -24,7 +24,11 @@ def normalize_numeric_fields(organized: "defaultdict[str, list]") -> None:
 
         for i, entry in enumerate(entries):
             if isinstance(entry, dict):
-                if "value" in entry:
+                rng = parse_range(entry.get("value")) if field == "size_nm" else None
+                if rng:
+                    entry["value"] = f"{rng[0]:g}-{rng[1]:g}"   # keep the range as text
+                    entry["min"], entry["max"] = rng
+                elif "value" in entry:
                     entry["value"] = normalize_numeric_value(entry["value"])
             else:
                 entries[i] = normalize_numeric_value(entry)

@@ -17,6 +17,8 @@ def normalize_size_type(organized: "defaultdict[str, list]") -> None:
             size_nm["size_type"] = None
         if size_type == "TEM":
             continue
+        if size_nm.get("sample_condition") == "not extractable":
+            size_nm["sample_condition"] = None
     organized["size_nm"] = organized["size_nm"]
 
 from collections import defaultdict

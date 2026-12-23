@@ -54,26 +54,6 @@ def _ms():
     return importlib.import_module("merge_sources")
 
 
-# merge_sources has both of these, but they are private helpers: keep a local copy so an older
-# or trimmed merge_sources cannot break the SI pass with an AttributeError.
-_IMAGE_PAPER_RX = re.compile(r"^(?P<paper>.+?)_(?:Figure|Fig|Table|Scheme)_?\d+$", re.I)
-
-
-def _natural_key(s: str):
-    fn = getattr(_ms(), "_natural_key", None)
-    if fn:
-        return fn(s)
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(s))]
-
-
-def _paper_of_image(name: str) -> Optional[str]:
-    fn = getattr(_ms(), "paper_of_image", None)
-    if fn:
-        return fn(name)
-    m = _IMAGE_PAPER_RX.match(Path(name).stem)
-    return m.group("paper") if m else None
-
-
 # --------------------------------------------------------------------------- the SI folder
 # One folder holds everything the SI produced. The sub-folders may be called anything in
 # the lists below, so your own names (sm_pdfs_content_vl_pro_content, sm_images_final...)
@@ -237,7 +217,7 @@ def find_si_documents(paper: str, results_dir=None, blocks_dir=None, images: Opt
             if p.is_file() and p.name.endswith(suffix):
                 add(p.name[:-len(suffix)])
     for k in (images or {}):
-        add(_paper_of_image(k))
+        add(MS.paper_of_image(k))
 
     docs = []
     for name in sorted(names):
@@ -247,8 +227,8 @@ def find_si_documents(paper: str, results_dir=None, blocks_dir=None, images: Opt
             "name": name,
             "paragraphs_path": str(res) if res and res.exists() else None,
             "tables_path": str(blk) if blk and blk.exists() else None,
-            "image_keys": sorted((k for k in (images or {}) if _paper_of_image(k) == name),
-                                 key=_natural_key),
+            "image_keys": sorted((k for k in (images or {}) if MS.paper_of_image(k) == name),
+                                 key=MS._natural_key),
         })
     return docs
 
