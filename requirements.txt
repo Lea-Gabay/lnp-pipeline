@@ -1,0 +1,12 @@
+# the merge itself
+numpy>=1.24
+pydantic>=2.0
+openpyxl>=3.1
+
+# getting the supplementary information (src/supplementary)
+requests>=2.31
+# optional, only for `get_supplementary.py --browser`:
+# playwright>=1.40
+
+# tests
+pytest>=7.4

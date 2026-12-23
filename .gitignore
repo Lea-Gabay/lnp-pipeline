@@ -1,0 +1,52 @@
+# ---- data: never in the repository -------------------------------------------------
+*.pdf
+*.xlsx
+*.xls
+*.csv
+*.png
+*.jpg
+*.jpeg
+*.tif
+*.zip
+image_results*.json
+*_content.json
+*_merged.json
+*_provenance.json
+*_formulations.json
+*_trace.json
+*_legend.json
+dataset*.json
+supplementary*/
+merged/
+merging_test/
+review_data/
+Selected_PDFs/
+!tests/**/*.json
+!examples/**/*.json
+
+# ---- python ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# ---- scratch ----------------------------------------------------------------------------
+*.bak
+*.bak[0-9]*
+*.tmp
+.sm_lookup_cache.json
+si_rename_map.json
+si_assignment.csv
+si_unmatched.csv
+si_figure_labels.json
+
+# ---- editors / OS -------------------------------------------------------------------
+.DS_Store
+.idea/
+.vscode/
