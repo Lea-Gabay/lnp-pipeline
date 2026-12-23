@@ -16,6 +16,58 @@
 
 ---
 
+<!--
+  SCREENSHOTS OF THE APP GO HERE, and they are the most useful images in this README.
+  docs/images/README.md says exactly which three to take and how.
+  Save them under docs/images/, then delete the two comment lines wrapping the block below.
+-->
+
+<!--
+## What it looks like
+
+<p align="center">
+  <img src="docs/images/01-merged-table.png" width="900" alt="The merged table: one row per formulation">
+  <br><em>One row per formulation, in the column order of the hand extraction. A blue border
+  means the value can be traced; green marked SI means it came from the supplementary
+  information; orange is flagged.</em>
+</p>
+
+<p align="center">
+  <img src="docs/images/02-trace.png" width="900" alt="Where a value came from">
+  <br><em>Click any cell: the raw text, the paragraph or table or figure it came from, the unit
+  conversion, and — for a calculated value — the equation with the numbers put in.</em>
+</p>
+
+<p align="center">
+  <img src="docs/images/03-supplementary.png" width="900" alt="Values from the supplementary information">
+  <br><em>What the supplementary information added, where it disagrees with the article, and the
+  SI values whose formulation name the article does not have.</em>
+</p>
+-->
+
+## Where this fits
+
+Three repositories, one pipeline. A paper goes left to right.
+
+| | What it does | What this repository takes from it |
+|---|---|---|
+| **[pdf2data](https://github.com/Pocoyo7798/pdf2data)** | reads a PDF and turns it into structured data: the paragraphs with their extracted values, the parsed tables, the figure images and the numbers behind their curves | `results/<paper>.json` · `blocks/<paper>_content.json` · `image_results.json` |
+| **[xlmexlab](https://github.com/DigicatPT-IST/xlmexlab/tree/Lea_vlm_merged)** (branch `Lea_vlm_merged`) | the lab's extraction work this pipeline grew out of: the models and prompts behind the extraction | the extraction that feeds pdf2data |
+| **this repository** | merges those sources into one row per formulation, keeps the provenance of every value, and lets a human check and correct it | — |
+
+Run pdf2data on the supplementary information exactly as on the article: it is just another
+document. Only the naming and the merge rules differ, and both are described in
+[docs/naming.md](docs/naming.md) and
+[docs/supplementary-information.md](docs/supplementary-information.md).
+
+```mermaid
+flowchart LR
+    A["pdf2data<br/><i>PDF → JSON</i>"] --> B["lnp-pipeline merge<br/><i>JSON → rows</i>"]
+    B --> C["lnp-pipeline review app<br/><i>check & correct</i>"]
+    C --> D["dataset_final.xlsx"]
+    C -. "re-merge" .-> B
+```
+
 ## What this does
 
 A paper states the same fact in several places, and never all of them in one place.
@@ -49,6 +101,17 @@ fill a hole — it can never overwrite a value a higher one already gave.
 paragraph  >  table  >  image  >  si_table  >  si_paragraph  >  si_image
 └──────── the article ────────┘  └── the supplementary information ──┘
 ```
+
+<p align="center">
+  <img src="docs/images/fill-rule.svg" alt="Each source is tried in turn and writes a value only where no higher source already covers that formulation" width="880">
+</p>
+
+<!--
+  A screenshot of the review app belongs here, and it is the most useful image in this README.
+  Take one of the Merged table tab with a few coloured cells and a trace card open, save it as
+  docs/images/review-app.png, and add:
+      <p align="center"><img src="docs/images/review-app.png" width="880"></p>
+-->
 
 ## Setting it up the first time
 
