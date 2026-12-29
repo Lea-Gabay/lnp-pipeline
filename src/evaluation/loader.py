@@ -60,8 +60,31 @@ def find_header(rows: List[List[Any]], look: int = 10) -> int:
     return 0
 
 
+def load_sections(path: str | Path, sheet: str | None = None) -> Dict[str, str]:
+    """The merged banner row above the header ('Nanoparticle Characterization',
+    'Outcomes', ...) mapped onto every column it spans, so the report can group the
+    fields the way the workbook does."""
+    path = Path(path)
+    rows = _rows_from_xlsx(path, sheet) if path.suffix.lower() in (".xlsx", ".xlsm") \
+        else _rows_from_csv(path)
+    if not rows:
+        return {}
+    h = find_header(rows)
+    if h == 0:
+        return {}
+    banner = rows[h - 1]
+    header = [canon_col(c) if c is not None else "" for c in rows[h]]
+    out, current = {}, ""
+    for i, col in enumerate(header):
+        if i < len(banner) and banner[i] not in (None, ""):
+            current = str(banner[i]).strip()
+        if col:
+            out[col] = current
+    return out
+
+
 def load_table(path: str | Path, sheet: str | None = None) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """-> (rows as dicts keyed by canonical column name, column order)."""
+    """-> (rows as dicts keyed by canonical column name, column order as written)."""
     path = Path(path)
     rows = _rows_from_xlsx(path, sheet) if path.suffix.lower() in (".xlsx", ".xlsm") \
         else _rows_from_csv(path)

@@ -1,14 +1,17 @@
 # Evaluating the model extraction against `hand_extraction.xlsx`
 
 ```bash
-pip install openpyxl          # scipy optional: enables optimal row assignment
-python evaluate.py --gold hand_extraction.xlsx \
-                   --pred model_extraction.xlsx \
-                   --out  eval_out --boot 2000
+pip install openpyxl matplotlib        # scipy optional: optimal row assignment
+python evaluate.py --hand  hand_extraction.xlsx \
+                   --model model_extraction.xlsx \
+                   --out   eval_out --boot 2000 --converge 300
 ```
+`--hand` is the reference, `--model` the thing being scored. (`--gold`/`--pred` still
+work if you have them in a script.)
 
 Output in `eval_out/`: **`report.xlsx`** (summary / per_field / per_paper / errors /
-skipped_gold / columns / unannotated_model_values), `errors.csv`, `metrics.json`.
+skipped_gold / columns / unannotated_model_values / convergence / field_power /
+saturation), `errors.csv`, `metrics.json`, `convergence.png`.
 Read `errors.csv` first — the metrics say *that* something is wrong, it says *what*.
 
 The two files do **not** need the same columns or the same column names. Ids, `_text`,
@@ -21,7 +24,13 @@ The two files do **not** need the same columns or the same column names. Ids, `_
 | `compare.py` | one cell → one verdict; cargo/biodistribution group comparators; row matching |
 | `loader.py` | reads either workbook, finds the header, harmonises column and paper names |
 | `evaluate.py` | the CLI |
+| `analysis.py` | convergence, per-field power, schema saturation, the chart |
 | `make_fake_pred.py` | builds a perturbed copy of the hand file to test the scorer; delete later |
+| `make_big_demo.py` | blows the demo up to N papers so the convergence curve can be tried out |
+
+Every sheet follows **your workbook's column order**, and `per_field` carries the banner
+section each field sits under (*Nanoparticle Characterization*, *Outcomes* …). `errors.csv`
+is sorted paper → row → column, the order you would read the spreadsheet in.
 
 ## Six decisions behind the numbers
 
@@ -77,3 +86,43 @@ and a prompt, so a cell-level bootstrap would give intervals several times too n
   corpus will need more). Each one you add converts a false error into a true match.
 - Tolerances live in `SPECS`: size ±2 % or 1 nm, PDI ±0.01, zeta ±1 mV, EE ±1 pp,
   tumour reduction ±5 pp. Change them to what you would accept in the paper.
+
+## "How many papers do I need?" — `--converge 300`
+
+Three different questions hide inside that one, and they have different answers. The
+`convergence`, `field_power` and `saturation` sheets answer them separately.
+
+**1. Precision of the score — the `convergence` sheet and `convergence.png`.**
+Take k of your N papers at random (without replacement, because the question is what
+would have happened had you annotated k instead of N), score them, repeat a few hundred
+times, and watch the 95 % interval. Left panel: the estimate and its spread as papers are
+added. Right panel: how fast the interval narrows, with the number of papers needed for
+the half-width you ask for (`--converge-target`, default ±0.05).
+
+Two details that decide whether the answer is honest:
+- The spread is fitted as `half-width ≈ c/√k`, **corrected for sampling without
+  replacement**. Without the correction the spread collapses as k approaches N — the
+  subsets stop being independent — and the fit promises convergence far sooner than it
+  arrives. On the test set that correction moved the answer from 2 papers to 5 and the
+  fit R² from 0.66 to 0.98.
+- At k = N there is only one possible subset, so its spread is 0 by construction. That
+  point is excluded from the fit and from the right-hand panel.
+
+**2. Which fields are measurable at all — the `field_power` sheet.**
+A field with 4 annotated values has a 95 % interval of roughly ±0.4 on its recall: its F1
+is noise no matter how precise it looks. Each field gets the Wilson interval for the
+number of gold instances it actually has, a verdict (*measurable* / *too few examples to
+judge*), and how many instances it would need. Expect most fields to start in the second
+category — **the headline metric converges long before the individual fields do**, and
+per-field numbers are what you actually act on when fixing prompts.
+
+**3. Whether the papers are varied enough — the `saturation` sheet.**
+A species-accumulation curve over the distinct category values in the hand set, with a
+Chao1 estimate of how many you have not met yet. Only closed-vocabulary fields count; a
+size in nm is unique by definition and would send the estimate to infinity. If the curve
+is still climbing at 19 papers, the next paper still brings tumour models, routes and
+lipids the pipeline has never been tested on — **however tight the interval is**.
+
+Precision and coverage are independent. A set of 19 near-identical papers gives a very
+tight interval around a number that will not survive contact with a different kind of
+paper. Read both sheets before deciding you have enough.

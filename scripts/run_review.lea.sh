@@ -23,8 +23,8 @@ APP=$REPO/src/review_app/review_app.py
 MERGE=$REPO/src/merge                       # merge_sources.py + si_sources.py
 
 # ---- your data, unchanged ------------------------------------------------------------------
-RESULTS=$BASE/test10_v5
-CONTENT=$BASE/input
+RESULTS=$BASE/new_extraction_pdfs_v3
+CONTENT=$BASE/new_content_text
 PDFS=$PROJ/Selected_PDFs
 IMAGES=$PROJ/codes/data_treatment/Selected_PDFs_content/final_chosed_images
 IMAGE_RESULTS=$BASE/final_chosed_results_image_2.json
@@ -32,13 +32,13 @@ DEBUG=$BASE/final_chosed_images_debug
 LEGENDS=$BASE/out_legends
 
 # ---- a NEW merged folder, so merge_v7 stays untouched and you can compare ----------------
-MERGED=$BASE/merge_v8_si
+MERGED=$BASE/final_data_merged
 
 # ---- the supplementary information ----------------------------------------------------------
 # Leave SI_CONTENT empty to merge without the SI entirely.
 SI_CONTENT=$BASE/sm_pdfs_content_vl_pro_content        # folder with the SI <doc>_content.json
-SI_IMAGES=$BASE/sm_images_final                        # folder with the SI figure images
-SI_IMAGE_RESULTS=""                                    # the SI image-extraction JSON, if you have one
+SI_IMAGES=$BASE/si/final_debug_sm_images                       # folder with the SI figure images
+SI_IMAGE_RESULTS=$BASE/si/final_sm_images.json                                   # the SI image-extraction JSON, if you have one
 
 # Two versions of the SI patch are in the wild and they take different flags. Ask the merge
 # which one it is rather than guessing, so this script works either way and you never have to
@@ -100,7 +100,9 @@ python "$APP" \
   --pdf_dir       "$PDFS" \
   --images_dir    "$IMAGES" \
   --image_results "fading=$IMAGE_RESULTS" \
+  --image_results "si=$SI_IMAGE_RESULTS" \
   --debug_dir     "$DEBUG" \
+  --debug_dir     "si=$SI_IMAGES" \
   --merged_dir    "$MERGED" \
   --legend_dir    "$LEGENDS" \
   --merge_cmd     "PYTHONPATH=$MERGE python $MERGE/merge_sources.py --paragraphs {results} --tables {blocks} --images {images} --paper-id {paper} $SI_FLAGS -o {out}"

@@ -40,7 +40,8 @@ from typing import Any, Dict, List, Optional
 from compare import (FN, FP, SKIP, TN, TP, WRONG, Cell, compare_biodist, compare_cargo,
                      compare_cell, match_rows)
 from field_spec import PAPER_LEVEL, is_null, is_scorable, is_unresolved, spec_for
-from loader import align_columns, load_table
+from loader import align_columns, load_sections, load_table
+import analysis
 
 
 class Counts:
@@ -109,6 +110,26 @@ class Counts:
         return d
 
 
+# A grouped block is reported where its first constituent column sits in the workbook,
+# so 'therapeutic_molecule' lands under 'Therapeutic Molecule' and not at the end.
+GROUP_ANCHOR = {"therapeutic_molecule": "therapeutic_molecule_a",
+                "dose_mg_kg": "dose_a_mg_kg",
+                "biodist_offtarget_organ": "biodist_offtarget_1_organ",
+                "biodist_offtarget_value": "biodist_offtarget_1_value",
+                "biodist_offtarget_unit": "biodist_offtarget_1_unit"}
+
+
+def order_key(gold_cols: List[str]):
+    """Sort fields into the order they appear in the hand extraction, not alphabetically.
+    A field the workbook does not have goes last, keeping its relative order."""
+    pos = {c: i for i, c in enumerate(gold_cols)}
+
+    def key(field: str):
+        anchor = GROUP_ANCHOR.get(field, field)
+        return (0, pos[anchor]) if anchor in pos else (1, field)
+    return key
+
+
 def by_paper(rows: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
     out: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for r in rows:
@@ -123,7 +144,8 @@ def annotated_columns(gold_rows, cols) -> List[str]:
 
 
 def evaluate(gold_rows, pred_rows, row_cols, paper_cols,
-             do_cargo: bool = True, do_biodist: bool = True) -> Dict[str, Any]:
+             do_cargo: bool = True, do_biodist: bool = True,
+             field_order=None) -> Dict[str, Any]:
     g_by_p, p_by_p = by_paper(gold_rows), by_paper(pred_rows)
     per_field: Dict[str, Counts] = defaultdict(Counts)
     per_paper: Dict[str, Counts] = defaultdict(Counts)
@@ -133,19 +155,24 @@ def evaluate(gold_rows, pred_rows, row_cols, paper_cols,
     rows_stat = {"matched": 0, "missed": 0, "invented": 0}
     paper_rows: Dict[str, Dict[str, int]] = {}
 
+    gold_pos = {(str(r.get("paper")), str(r.get("formulation"))): i
+                for i, r in enumerate(gold_rows)}
+
     def record(paper: str, formulation: str, cell: Cell) -> None:
         per_field[cell.column].add(cell)
         per_paper[paper].add(cell)
         if cell.outcome in (WRONG, FN, FP):
             errors.append({"paper": paper, "formulation": formulation,
                            "column": cell.column, "outcome": cell.outcome,
-                           "gold": cell.gold, "pred": cell.pred, "detail": cell.detail})
+                           "gold": cell.gold, "pred": cell.pred, "detail": cell.detail,
+                           "_row": gold_pos.get((paper, str(formulation)), 10 ** 6)})
         elif cell.outcome == SKIP:
             skipped.append({"paper": paper, "formulation": formulation,
                             "column": cell.column, "gold_note": cell.gold,
                             "pred": cell.pred})
 
-    for paper, g_rows in g_by_p.items():
+    for paper in g_by_p:                      # insertion order = hand-file order
+        g_rows = g_by_p[paper]
         p_rows = p_by_p.get(paper, [])
         pairs, un_g, un_p, warn = match_rows(g_rows, p_rows)
         warnings += [f"[{paper}] {w}" for w in warn]
@@ -189,7 +216,8 @@ def evaluate(gold_rows, pred_rows, row_cols, paper_cols,
                            Cell(c, FN, g.get(c), None, spec_for(c).weight, "row not found"))
             errors.append({"paper": paper, "formulation": g.get("formulation"),
                            "column": "<row>", "outcome": FN, "gold": g.get("formulation"),
-                           "pred": "", "detail": "formulation missing from the model output"})
+                           "pred": "", "detail": "formulation missing from the model output",
+                           "_row": gi})
         for pi in un_p:
             p = p_rows[pi]
             for c in row_cols:
@@ -199,7 +227,8 @@ def evaluate(gold_rows, pred_rows, row_cols, paper_cols,
             errors.append({"paper": paper, "formulation": p.get("formulation"),
                            "column": "<row>", "outcome": FP, "gold": "",
                            "pred": p.get("formulation"),
-                           "detail": "formulation not in the hand extraction"})
+                           "detail": "formulation not in the hand extraction",
+                           "_row": 10 ** 6 + pi})
 
     overall = Counts()
     for c in per_field.values():
@@ -217,7 +246,8 @@ def evaluate(gold_rows, pred_rows, row_cols, paper_cols,
                  "f1": Counts._clean(2 * rp * rr / (rp + rr)) if (rp + rr) else 0.0},
         "cells_micro": overall.summary(),
         "cell_f1_macro": round(statistics.fmean(clean), 4) if clean else None,
-        "per_field": {k: v.summary() for k, v in sorted(per_field.items())},
+        "per_field": {k: per_field[k].summary()
+                      for k in sorted(per_field, key=field_order or (lambda x: x))},
         "per_paper": {p: {**paper_rows.get(p, {}), **per_paper[p].summary()}
                       for p in per_paper},
         "_errors": errors, "_skipped": skipped, "_warnings": warnings,
@@ -256,7 +286,9 @@ def bootstrap_ci(gold_rows, pred_rows, row_cols, paper_cols, n=1000, seed=0,
 
 # --------------------------------------------------------------------------- #
 
-def write_report(out: Path, res, coverage, colinfo, unannotated_counts) -> None:
+def write_report(out: Path, res, coverage, colinfo, unannotated_counts,
+                 sections=None, conv=None, chart=None) -> None:
+    sections = sections or {}
     import openpyxl
     from openpyxl.styles import Font
     wb = openpyxl.Workbook()
@@ -307,10 +339,12 @@ def write_report(out: Path, res, coverage, colinfo, unannotated_counts) -> None:
         summary.append({"metric": k, "value": f"{v[0]} - {v[1]}"})
     sheet("summary", summary, ["metric", "value"])
 
-    sheet("per_field", [{"field": k, **v} for k, v in res["per_field"].items()],
-          ["field", "TP", "WRONG", "FN", "FP", "TN", "SKIP", "precision", "recall", "f1",
-           "value_accuracy", "miss_rate", "hallucination_rate", "mae", "median_abs_err",
-           "mape_pct"])
+    sheet("per_field",
+          [{"field": k, "section": sections.get(k, ""), **v}
+           for k, v in res["per_field"].items()],
+          ["section", "field", "TP", "WRONG", "FN", "FP", "TN", "SKIP",
+           "precision", "recall", "f1", "value_accuracy", "miss_rate",
+           "hallucination_rate", "mae", "median_abs_err", "mape_pct"])
     sheet("per_paper", [{"paper": k, **v} for k, v in res["per_paper"].items()],
           ["paper", "gold_rows", "pred_rows", "matched", "missed", "invented",
            "TP", "WRONG", "FN", "FP", "SKIP", "precision", "recall", "f1"])
@@ -324,24 +358,56 @@ def write_report(out: Path, res, coverage, colinfo, unannotated_counts) -> None:
           ["column", "values_the_model_filled"])
     if res["_warnings"]:
         sheet("match_warnings", [{"warning": w} for w in res["_warnings"]], ["warning"])
+
+    if conv:
+        ws = sheet("convergence", conv["curve_rows"],
+                   ["metric", "n_papers", "mean", "median", "sd", "ci_lo", "ci_hi",
+                    "ci_half_width", "P(within +-0.05)", "n_draws"])
+        head = ws.max_row + 2
+        ws.cell(head, 1, "how many papers are needed").font = Font(bold=True)
+        for i, (k, v) in enumerate(conv["needed"].items(), start=head + 1):
+            ws.cell(i, 1, k); ws.cell(i, 2, str(v))
+        head = ws.max_row + 2
+        ws.cell(head, 1, "schema coverage (are the papers varied enough)").font = Font(bold=True)
+        for i, (k, v) in enumerate(conv["saturation_summary"].items(), start=head + 1):
+            ws.cell(i, 1, k); ws.cell(i, 2, str(v))
+        if chart and Path(chart).exists():
+            from openpyxl.drawing.image import Image as XLImage
+            img = XLImage(str(chart))
+            ws.add_image(img, f"M2")
+        sheet("field_power", conv["field_power"],
+              ["field", "gold_instances", "recall", "ci95_lo", "ci95_hi",
+               "ci_half_width", "verdict", "instances_needed"])
+        sheet("saturation", conv["saturation_curve"],
+              ["n_papers", "mean_distinct_values"])
     wb.save(out)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--gold", required=True, help="hand_extraction.xlsx")
-    ap.add_argument("--pred", required=True, help="the model's extraction")
+    ap.add_argument("--hand", "--gold", dest="hand", required=True,
+                    metavar="hand_extraction.xlsx",
+                    help="the hand extraction (the reference)")
+    ap.add_argument("--model", "--pred", dest="model", required=True,
+                    metavar="model_extraction.xlsx",
+                    help="the pipeline's extraction (the one being scored)")
     ap.add_argument("--out", required=True, type=Path)
-    ap.add_argument("--gold-sheet", default=None)
-    ap.add_argument("--pred-sheet", default=None)
+    ap.add_argument("--hand-sheet", "--gold-sheet", dest="hand_sheet", default=None)
+    ap.add_argument("--model-sheet", "--pred-sheet", dest="model_sheet", default=None)
+    ap.add_argument("--converge", type=int, default=0, metavar="N",
+                    help="how many papers are needed for the metrics to settle: "
+                         "N subsamples per sample size (300 is plenty)")
     ap.add_argument("--boot", type=int, default=0)
     ap.add_argument("--score-unannotated", action="store_true",
                     help="also score columns the hand file never fills "
                          "(every model value there counts as invented)")
+    ap.add_argument("--converge-target", type=float, default=0.05, metavar="H",
+                    help="CI half-width you want on the headline metric (default 0.05)")
     args = ap.parse_args()
 
-    gold, g_cols = load_table(args.gold, args.gold_sheet)
-    pred, p_cols = load_table(args.pred, args.pred_sheet)
+    gold, g_cols = load_table(args.hand, args.hand_sheet)
+    pred, p_cols = load_table(args.model, args.model_sheet)
+    sections = load_sections(args.hand, args.hand_sheet)
     if not gold:
         raise SystemExit("the hand extraction has no rows")
     args.out.mkdir(parents=True, exist_ok=True)
@@ -385,10 +451,50 @@ def main() -> None:
                       ("off-target biodistribution", do_biodist)):
         colinfo[f"<group> {label}"] = "scored" if on else "not scored: hand file never fills it"
 
-    res = evaluate(gold, pred, row_cols, paper_cols, do_cargo, do_biodist)
+    fo = order_key(g_cols)
+    res = evaluate(gold, pred, row_cols, paper_cols, do_cargo, do_biodist, field_order=fo)
     if args.boot:
         res["bootstrap"] = bootstrap_ci(gold, pred, row_cols, paper_cols, args.boot,
                                         do_cargo=do_cargo, do_biodist=do_biodist)
+
+    conv = chart_path = None
+    if args.converge:
+        g_by_p = by_paper(gold)
+        p_by_p = by_paper(pred)
+        papers = list(g_by_p)
+
+        def score_subset(sub):
+            g = [r for pz in sub for r in g_by_p[pz]]
+            pr = [r for pz in sub for r in p_by_p.get(pz, [])]
+            r = evaluate(g, pr, row_cols, paper_cols, do_cargo, do_biodist)
+            return {"cell_f1_macro": r["cell_f1_macro"],
+                    "cell_f1_micro": r["cells_micro"]["f1"],
+                    "row_f1": r["rows"]["f1"]}
+
+        curves = analysis.learning_curve(papers, score_subset, reps=args.converge)
+        head = curves.get("cell_f1_macro", [])
+        needed = analysis.papers_needed(head, args.converge_target, len(papers))
+        stab = {d["n_papers"]: d for d in
+                analysis.stability(head, res["cell_f1_macro"] or 0.0)}
+        rows_out = []
+        for metric, pts in curves.items():
+            for d in pts:
+                rows_out.append({"metric": metric, **d,
+                                 "P(within +-0.05)": stab.get(d["n_papers"], {})
+                                 .get("P(within +-0.05)") if metric == "cell_f1_macro" else None})
+        sat = analysis.saturation(gold, [c for c in row_cols + paper_cols])
+        conv = {"curve_rows": rows_out, "needed": needed,
+                "field_power": analysis.field_power(res["per_field"]),
+                "saturation_curve": sat["curve"],
+                "saturation_summary": {k: v for k, v in sat.items() if k != "curve"}}
+        try:
+            chart_path = args.out / "convergence.png"
+            analysis.plot_convergence(head, needed, sat, chart_path)
+        except Exception as exc:                       # a missing matplotlib is not fatal
+            print(f"(chart skipped: {exc})")
+            chart_path = None
+        res["convergence"] = {"needed": needed,
+                              "saturation": conv["saturation_summary"]}
 
     g_papers = {r["paper"] for r in gold}
     p_papers = {r["paper"] for r in pred}
@@ -397,6 +503,11 @@ def main() -> None:
                 "pred_only": sorted(p_papers - g_papers)}
 
     errors, skipped, warns = res.pop("_errors"), res.pop("_skipped"), res.pop("_warnings")
+    # same order as the workbook: paper, then row, then column
+    paper_pos = {p: i for i, p in enumerate(dict.fromkeys(r["paper"] for r in gold))}
+    col_pos = {c: i for i, c in enumerate(g_cols)}
+    errors.sort(key=lambda e: (paper_pos.get(e["paper"], 10 ** 6), e.pop("_row", 10 ** 6),
+                               col_pos.get(e["column"], 10 ** 6), str(e["column"])))
     (args.out / "metrics.json").write_text(
         json.dumps({**res, "coverage": coverage}, indent=2, default=str), encoding="utf-8")
     with (args.out / "errors.csv").open("w", newline="", encoding="utf-8") as fh:
@@ -404,7 +515,8 @@ def main() -> None:
                                 "gold", "pred", "detail"], extrasaction="ignore")
         w.writeheader(); w.writerows(errors)
     res["_errors"], res["_skipped"], res["_warnings"] = errors, skipped, warns
-    write_report(args.out / "report.xlsx", res, coverage, colinfo, unannotated)
+    write_report(args.out / "report.xlsx", res, coverage, colinfo, unannotated,
+                 sections, conv, chart_path)
 
     r, c = res["rows"], res["cells_micro"]
     print(f"papers   : {coverage['papers_both']} in both"
@@ -422,6 +534,20 @@ def main() -> None:
     print("weakest  : " + ", ".join(f"{k} {f:.2f}" for f, k in worst[:8]))
     if warns:
         print(f"warnings : {len(warns)} ambiguous row matches (see report.xlsx)")
+    if conv:
+        nd, sat = conv["needed"], conv["saturation_summary"]
+        if nd.get("papers_needed"):
+            print(f"converge : +-{nd['target_half_width']:g} on the headline needs about "
+                  f"{nd['papers_needed']} papers; you have {nd.get('papers_you_have')} "
+                  f"(fit R2={nd.get('fit_r2_log')})")
+        else:
+            print(f"converge : {nd['note']}")
+        print(f"coverage : {sat['coverage_pct']}% of the distinct values seen; about "
+              f"{sat['estimated_unseen']:.0f} still unseen, "
+              f"{sat['new_values_per_extra_paper_at_N']:.1f} new per extra paper")
+        weak = sum(1 for f in conv["field_power"] if f["verdict"] == "too few examples to judge")
+        print(f"power    : {weak} of {len(conv['field_power'])} fields have too few "
+              f"examples to judge yet")
     print(f"written  : {args.out}/report.xlsx, errors.csv, metrics.json")
 
 

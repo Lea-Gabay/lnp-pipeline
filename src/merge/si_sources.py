@@ -54,6 +54,26 @@ def _ms():
     return importlib.import_module("merge_sources")
 
 
+# merge_sources has both of these, but they are private helpers: keep a local copy so an older
+# or trimmed merge_sources cannot break the SI pass with an AttributeError.
+_IMAGE_PAPER_RX = re.compile(r"^(?P<paper>.+?)_(?:Figure|Fig|Table|Scheme)_?\d+$", re.I)
+
+
+def _natural_key(s: str):
+    fn = getattr(_ms(), "_natural_key", None)
+    if fn:
+        return fn(s)
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(s))]
+
+
+def _paper_of_image(name: str) -> Optional[str]:
+    fn = getattr(_ms(), "paper_of_image", None)
+    if fn:
+        return fn(name)
+    m = _IMAGE_PAPER_RX.match(Path(name).stem)
+    return m.group("paper") if m else None
+
+
 # --------------------------------------------------------------------------- the SI folder
 # One folder holds everything the SI produced. The sub-folders may be called anything in
 # the lists below, so your own names (sm_pdfs_content_vl_pro_content, sm_images_final...)
@@ -217,7 +237,7 @@ def find_si_documents(paper: str, results_dir=None, blocks_dir=None, images: Opt
             if p.is_file() and p.name.endswith(suffix):
                 add(p.name[:-len(suffix)])
     for k in (images or {}):
-        add(MS.paper_of_image(k))
+        add(_paper_of_image(k))
 
     docs = []
     for name in sorted(names):
@@ -227,8 +247,8 @@ def find_si_documents(paper: str, results_dir=None, blocks_dir=None, images: Opt
             "name": name,
             "paragraphs_path": str(res) if res and res.exists() else None,
             "tables_path": str(blk) if blk and blk.exists() else None,
-            "image_keys": sorted((k for k in (images or {}) if MS.paper_of_image(k) == name),
-                                 key=MS._natural_key),
+            "image_keys": sorted((k for k in (images or {}) if _paper_of_image(k) == name),
+                                 key=_natural_key),
         })
     return docs
 
@@ -403,7 +423,16 @@ def fill_from_si(organized, resolver, report, fill_level, si, v0=None, alias=Non
                                       "error": f"{type(e).__name__}: {e}"})
 
         # --- SI figures -------------------------------------------------------------------
+        # Only this document's figures. load_si_documents() already filters, but a plain
+        # --si-images <image_results.json> holds EVERY paper's SI figures, and without this
+        # each paper would swallow all of them.
         imgs = doc.get("images") or {}
+        if imgs and name:
+            mine = {k: v for k, v in imgs.items() if _paper_of_image(k) == name}
+            if len(mine) != len(imgs):
+                out.setdefault("figures_of_other_documents", []).append(
+                    {"document": name, "kept": len(mine), "ignored": len(imgs) - len(mine)})
+            imgs = mine
         if imgs:
             try:
                 i_entries, i_log, i_calcs = MS.image_entries(imgs, resolver, organized, v0)
